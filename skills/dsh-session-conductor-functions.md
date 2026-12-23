@@ -260,6 +260,29 @@ provider 模式的要点：
 - **何时不该用它**：需要交接上下文 / 长内容 / 可追溯 —— 落共享文件（如工作区下的交接 md）+ git 提交信息，消息里只放路径与要点；需要人做决策或跨机器 —— 人转达。
 - **部署提醒**：本插件在 profile 里是**双副本**（`node_modules/<插件>` 是宿主加载源、`local-plugins/<插件>` 是 hmr 观察点）。同步**新增文件/目录**时必须**两个 target 都打**，否则宿主加载源缺文件 → 插件整个加载失败。
 
+## 十一之二、跨插件复用：ctx 服务 `sessionConductorMessaging`
+
+别的插件要给会话投递消息，**不要 import 本包**（包间硬耦合 + import lib/index.js 会拉起整张模块图），走 ctx 服务：
+
+```js
+// 在「真正要投的时候」现取 —— 不要 apply 期缓存（本插件可能后加载 / 被禁用，缓存到 undefined 就永不恢复）
+const messaging = ctx.get("sessionConductorMessaging");
+if (!messaging) { /* 降级：记日志 / 跳过投递 */ }
+const result = await messaging.send(targetSessionId, text, { fromSessionId });
+if (!result.ok) console.error(result.error);
+```
+
+| 项 | 内容 |
+|---|---|
+| 服务名 | `sessionConductorMessaging` |
+| `send(sessionId, text, { fromSessionId })` | 用本插件 ctx 投递（调用方不用传 ctx）；返回 `{ ok:true, ... }` 或 `{ ok:false, error:{ code, message } }` |
+| `sendMessageToSession` | 原始函数，签名 `(ctx, sessionId, text, { fromSessionId })`；调用方自带 ctx 时可直接用它 |
+| 生效前提 | 本插件已加载且未被禁用；取不到服务时调用方必须能降级 |
+| 不含的能力 | 只做**底层投递**：`send_to_session` 工具层的限流 / hops 上限 / requestId 幂等 / dryRun / 跨机 `ip` relay 都**不在**服务里 |
+| 消息 source | 会标成 `plugin: "dsh-session-conductor"`（内部写死），不是调用方插件 |
+
+注册位置：`lib/apply.js` 末尾 `ctx.provide("sessionConductorMessaging", { send, sendMessageToSession })`。`ctx.provide` 自带 effect 生命周期，插件卸载自动撤销。
+
 ## 十二、通用行为约定（浓缩自原全局 skill，约束所有 AI 所有会话）
 
 ### 任务开始与确认（analyze-then-confirm / ask-with-options / todo-ask-confirm）
